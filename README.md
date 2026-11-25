@@ -267,9 +267,11 @@ Ceph shows `HEALTH_WARN` for a minute after start, then returns to `HEALTH_OK`.
 ```
 
 Add `-IncludeNetwork` to also delete the switches and the NAT. The Ubuntu ISO and the SSH key are kept.
+The saved host keys of the lab VMs are deleted, so the scripts trust the rebuilt VMs.
 
 **Rebuild from scratch**: tear down, then run the three steps in [Build the lab](#build-the-lab) again.
-Remove the old host keys first so SSH does not complain: `ssh-keygen -R 10.10.0.10` (and `.11`, `.12`, `.13`).
+If you also SSH to the hosts by hand, remove their old keys from your own known_hosts:
+`ssh-keygen -R 10.10.0.10` (and `.11`, `.12`, `.13`).
 
 ## Troubleshooting
 

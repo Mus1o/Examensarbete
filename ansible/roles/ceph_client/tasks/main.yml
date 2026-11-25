@@ -46,14 +46,14 @@
     - name: Check whether the libvirt secret exists
       ansible.builtin.command:
         argv: [virsh, -c, "qemu:///system", secret-dumpxml, "{{ ceph_libvirt_secret_uuid }}"]
-      register: libvirt_secret
+      register: ceph_client_libvirt_secret
       failed_when: false
       changed_when: false
 
     - name: Define the libvirt secret
       ansible.builtin.command:
         argv: [virsh, -c, "qemu:///system", secret-define, /etc/ceph/libvirt-secret.xml]
-      when: libvirt_secret.rc != 0
+      when: ceph_client_libvirt_secret.rc != 0
       changed_when: true
 
     - name: Store the Ceph key in the libvirt secret

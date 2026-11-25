@@ -80,8 +80,8 @@
 
     - name: Wait until every OSD is up
       ansible.builtin.command: ceph osd stat --format json
-      register: osd_stat
-      until: (osd_stat.stdout | from_json).num_up_osds | int >= groups['nodes'] | length
+      register: ceph_osd_stat
+      until: (ceph_osd_stat.stdout | from_json).num_up_osds | int >= groups['nodes'] | length
       retries: 60
       delay: 10
       changed_when: false

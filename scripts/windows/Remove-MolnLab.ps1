@@ -37,6 +37,12 @@ foreach ($dir in @('vms', 'seed')) {
     }
 }
 
+# Rebuilt VMs get new SSH host keys, so forget the old ones that Invoke-MolnDeploy.ps1 saved.
+$knownHosts = Join-Path (Split-Path $Lab.SshKeyPath -Parent) 'known_hosts'
+if ((Test-Path $knownHosts) -and $PSCmdlet.ShouldProcess($knownHosts, 'Delete saved SSH host keys')) {
+    Remove-Item -Path $knownHosts -Force
+}
+
 if ($IncludeNetwork) {
     if ((Get-NetNat -Name $Lab.NatName -ErrorAction SilentlyContinue) -and $PSCmdlet.ShouldProcess($Lab.NatName, 'Remove NAT')) {
         Remove-NetNat -Name $Lab.NatName -Confirm:$false

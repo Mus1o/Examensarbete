@@ -25,6 +25,16 @@ resource "opennebula_group_quotas" "research_vm" {
   }
 }
 
+# Groups made through the API get no rights of their own (the CLI and Sunstone add
+# this rule for you). Without it researchers could not create VMs in the portal.
+resource "opennebula_acl" "research_create" {
+  for_each = var.research_groups
+  user     = "@${opennebula_group.research[each.key].id}"
+  resource = "VM+IMAGE+TEMPLATE+DOCUMENT+SECGROUP+VMGROUP/*"
+  rights   = "CREATE"
+  zone     = "#0"
+}
+
 resource "random_password" "researcher" {
   for_each = var.researchers
   length   = 16

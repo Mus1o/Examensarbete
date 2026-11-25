@@ -16,5 +16,5 @@
 - name: Let oneadmin on the front-end log in to this node
   ansible.posix.authorized_key:
     user: oneadmin
-    key: "{{ hostvars[groups['frontend'][0]].oneadmin_pub_key.content | b64decode }}"
+    key: "{{ hostvars[groups['frontend'][0]].one_frontend_oneadmin_pub_key.content | b64decode }}"
     state: present
