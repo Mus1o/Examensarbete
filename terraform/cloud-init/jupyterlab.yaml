@@ -1,0 +1,39 @@
+#cloud-config
+# Analysis server: JupyterLab with the common Python data libraries, started at boot.
+# The access token is generated on first boot and saved in /home/ubuntu/jupyter-token.txt.
+package_update: true
+packages:
+  - qemu-guest-agent
+  - python3-venv
+write_files:
+  - path: /etc/systemd/system/jupyterlab.service
+    permissions: "0644"
+    content: |
+      [Unit]
+      Description=JupyterLab for research analysis
+      After=network-online.target
+      Wants=network-online.target
+
+      [Service]
+      User=ubuntu
+      WorkingDirectory=/home/ubuntu
+      EnvironmentFile=/etc/jupyterlab.env
+      ExecStart=/opt/jupyter/bin/jupyter lab --ip=0.0.0.0 --port=8888 --no-browser --IdentityProvider.token=${JUPYTER_TOKEN}
+      Restart=on-failure
+
+      [Install]
+      WantedBy=multi-user.target
+runcmd:
+  - systemctl enable --now qemu-guest-agent
+  - python3 -m venv /opt/jupyter
+  - /opt/jupyter/bin/pip install --no-cache-dir jupyterlab pandas numpy scipy matplotlib
+  - - sh
+    - -c
+    - |
+      T=$(python3 -c 'import secrets; print(secrets.token_hex(16))')
+      umask 077
+      printf 'JUPYTER_TOKEN=%s\n' "$T" > /etc/jupyterlab.env
+      printf '%s\n' "$T" > /home/ubuntu/jupyter-token.txt
+      chown ubuntu:ubuntu /home/ubuntu/jupyter-token.txt
+  - systemctl daemon-reload
+  - systemctl enable --now jupyterlab.service

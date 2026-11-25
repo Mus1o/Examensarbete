@@ -1,0 +1,20 @@
+---
+- name: Install the OpenNebula KVM node and QEMU's Ceph (RBD) driver
+  ansible.builtin.apt:
+    name:
+      - opennebula-node-kvm
+      - qemu-block-extra
+    state: present
+    update_cache: true
+
+- name: Start and enable libvirt
+  ansible.builtin.service:
+    name: libvirtd
+    state: started
+    enabled: true
+
+- name: Let oneadmin on the front-end log in to this node
+  ansible.posix.authorized_key:
+    user: oneadmin
+    key: "{{ hostvars[groups['frontend'][0]].oneadmin_pub_key.content | b64decode }}"
+    state: present

@@ -1,0 +1,22 @@
+---
+lab_domain: nordljus.internal
+
+# OpenNebula Community Edition
+opennebula_version: "7.4"
+one_auth_file: /var/lib/one/.one/one_auth
+one_ceph_system_ds: ceph_system
+one_ceph_image_ds: ceph_images
+
+# Ceph (deployed with cephadm)
+ceph_image: quay.io/ceph/ceph:v19
+ceph_bootstrap_host: node01
+ceph_public_network: 10.10.0.0/24      # clients, monitors (management net)
+ceph_cluster_network: 10.10.1.0/24     # OSD replication (private Hyper-V switch)
+ceph_pool: one
+ceph_pool_pg_num: 32
+ceph_client_user: libvirt
+# The lab nodes only have 8 GB RAM, so each OSD is capped at 1.5 GB (default 4 GB).
+ceph_osd_memory_target: 1610612736
+
+# Set by scripts/deploy.sh from ~/.molnlab/secrets.yml:
+#   one_admin_password, ceph_dashboard_password, ceph_libvirt_secret_uuid

@@ -1,0 +1,7 @@
+---
+profile: production
+exclude_paths:
+  - .cache/
+skip_list:
+  # Role names like one_cloud are fine for this project.
+  - role-name

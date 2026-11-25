@@ -1,0 +1,78 @@
+---
+# Gives OpenNebula (oneadmin) and libvirt access to the Ceph pool.
+# Runs after the OpenNebula packages so the oneadmin group exists.
+
+- name: Install the Ceph client tools
+  ansible.builtin.apt:
+    name: ceph-common
+    state: present
+
+# The bootstrap node keeps the ceph.conf that cephadm wrote.
+- name: Write the client ceph.conf
+  ansible.builtin.copy:
+    content: "{{ hostvars[ceph_bootstrap_host].ceph_minimal_conf.stdout }}\n"
+    dest: /etc/ceph/ceph.conf
+    owner: root
+    group: root
+    mode: "0644"
+  when: inventory_hostname != ceph_bootstrap_host
+
+- name: Write the keyring for the libvirt Ceph user
+  ansible.builtin.copy:
+    content: "{{ hostvars[ceph_bootstrap_host].ceph_client_keyring.stdout }}\n"
+    dest: "/etc/ceph/ceph.client.{{ ceph_client_user }}.keyring"
+    owner: root
+    group: oneadmin
+    mode: "0640"
+  no_log: true
+
+- name: Register the Ceph key as a libvirt secret
+  when: "'nodes' in group_names"
+  block:
+    - name: Write the libvirt secret definition
+      ansible.builtin.copy:
+        dest: /etc/ceph/libvirt-secret.xml
+        owner: root
+        group: root
+        mode: "0600"
+        content: |
+          <secret ephemeral='no' private='no'>
+            <uuid>{{ ceph_libvirt_secret_uuid }}</uuid>
+            <usage type='ceph'>
+              <name>client.{{ ceph_client_user }} secret</name>
+            </usage>
+          </secret>
+
+    - name: Check whether the libvirt secret exists
+      ansible.builtin.command:
+        argv: [virsh, -c, "qemu:///system", secret-dumpxml, "{{ ceph_libvirt_secret_uuid }}"]
+      register: libvirt_secret
+      failed_when: false
+      changed_when: false
+
+    - name: Define the libvirt secret
+      ansible.builtin.command:
+        argv: [virsh, -c, "qemu:///system", secret-define, /etc/ceph/libvirt-secret.xml]
+      when: libvirt_secret.rc != 0
+      changed_when: true
+
+    - name: Store the Ceph key in the libvirt secret
+      ansible.builtin.command:
+        argv:
+          - virsh
+          - -c
+          - qemu:///system
+          - secret-set-value
+          - --secret
+          - "{{ ceph_libvirt_secret_uuid }}"
+          - --base64
+          - "{{ hostvars[ceph_bootstrap_host].ceph_client_key.stdout }}"
+      changed_when: false   # setting the same value again changes nothing
+      no_log: true
+
+- name: Check that oneadmin can reach the Ceph pool
+  ansible.builtin.command:
+    argv: [rbd, ls, --pool, "{{ ceph_pool }}", --id, "{{ ceph_client_user }}"]
+  become: true
+  become_user: oneadmin
+  changed_when: false

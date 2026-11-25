@@ -1,0 +1,9 @@
+#cloud-config
+# Base server: up to date, with the guest agent so OpenNebula can see inside the VM.
+package_update: true
+package_upgrade: true
+packages:
+  - qemu-guest-agent
+  - htop
+runcmd:
+  - systemctl enable --now qemu-guest-agent

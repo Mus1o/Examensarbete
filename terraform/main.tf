@@ -1,0 +1,151 @@
+# Self-service catalogue for Nordljus Forskningsinstitut:
+# research groups with quotas, researcher accounts, one shared network,
+# a base image and two ready-made VM templates researchers launch from Sunstone.
+
+data "opennebula_datastore" "images" {
+  name = var.image_datastore_name
+}
+
+# ---------------------------------------------------------------- groups & users
+
+resource "opennebula_group" "research" {
+  for_each = var.research_groups
+  name     = each.key
+}
+
+resource "opennebula_group_quotas" "research_vm" {
+  for_each = var.research_groups
+  group_id = opennebula_group.research[each.key].id
+
+  vm {
+    vms            = each.value.max_vms
+    running_vms    = each.value.max_running_vms
+    running_cpu    = each.value.max_running_cpu
+    running_memory = each.value.max_running_memory
+  }
+}
+
+resource "random_password" "researcher" {
+  for_each = var.researchers
+  length   = 16
+  special  = false
+}
+
+resource "opennebula_user" "researcher" {
+  for_each      = var.researchers
+  name          = each.key
+  password      = random_password.researcher[each.key].result
+  auth_driver   = "core"
+  primary_group = opennebula_group.research[each.value].id
+}
+
+# ---------------------------------------------------------------- network
+
+# Permissions "604": oneadmin manages, every other user may use.
+resource "opennebula_virtual_network" "research" {
+  name            = "forskningsnat"
+  description     = "Network for research VMs (bridged to the lab LAN, NAT to the internet)"
+  type            = "bridge"
+  bridge          = var.network.bridge
+  network_address = var.network.network_address
+  network_mask    = var.network.network_mask
+  gateway         = var.network.gateway
+  dns             = var.network.dns
+  permissions     = "604"
+  cluster_ids     = [0]
+  security_groups = [0]
+
+  ar {
+    ar_type = "IP4"
+    ip4     = var.network.first_ip
+    size    = var.network.size
+  }
+}
+
+# ---------------------------------------------------------------- image
+
+# The Ceph datastore converts the qcow2 download to a raw RBD image.
+resource "opennebula_image" "ubuntu" {
+  name         = "Ubuntu 24.04 minimal"
+  description  = "Ubuntu 24.04 LTS minimal cloud image"
+  datastore_id = data.opennebula_datastore.images.id
+  path         = var.ubuntu_image_url
+  type         = "OS"
+  dev_prefix   = "vd"
+  driver       = "raw"
+  persistent   = false
+  permissions  = "604"
+}
+
+# ---------------------------------------------------------------- templates
+
+locals {
+  # Every VM lands on Ceph so it survives the loss of a node.
+  ceph_ds_requirement = "NAME = \"${var.system_datastore_name}\""
+
+  base_context = {
+    NETWORK           = "YES"
+    SET_HOSTNAME      = "$NAME"
+    SSH_PUBLIC_KEY    = "$USER[SSH_PUBLIC_KEY]"
+    USERDATA_ENCODING = "base64"
+  }
+
+  vm_templates = {
+    base = {
+      name        = "Ubuntu-server (liten)"
+      description = "Tom Ubuntu 24.04-server: 1 vCPU, 1 GB RAM, 10 GB disk."
+      vcpu        = 1
+      memory      = 1024
+      disk_mb     = 10240
+      user_data   = file("${path.module}/cloud-init/base.yaml")
+    }
+    analysis = {
+      name        = "Analysserver (JupyterLab)"
+      description = "Ubuntu 24.04 med JupyterLab, pandas, NumPy, SciPy och matplotlib, redo på port 8888: 2 vCPU, 2 GB RAM, 20 GB disk."
+      vcpu        = 2
+      memory      = 2048
+      disk_mb     = 20480
+      user_data   = file("${path.module}/cloud-init/jupyterlab.yaml")
+    }
+  }
+}
+
+resource "opennebula_template" "catalogue" {
+  for_each = local.vm_templates
+
+  name                  = each.value.name
+  description           = each.value.description
+  cpu                   = each.value.vcpu
+  vcpu                  = each.value.vcpu
+  memory                = each.value.memory
+  permissions           = "604"
+  sched_ds_requirements = local.ceph_ds_requirement
+
+  context = merge(local.base_context, {
+    USER_DATA = base64encode(each.value.user_data)
+  })
+
+  os {
+    arch = "x86_64"
+    boot = "disk0"
+  }
+
+  graphics {
+    type   = "VNC"
+    listen = "0.0.0.0"
+  }
+
+  disk {
+    image_id = opennebula_image.ubuntu.id
+    size     = each.value.disk_mb
+  }
+
+  nic {
+    network_id = opennebula_virtual_network.research.id
+    model      = "virtio"
+  }
+
+  features {
+    guest_agent = "YES"
+  }
+}

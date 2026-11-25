@@ -1,0 +1,93 @@
+---
+# Connects the front-end to the nodes and storage. Runs on fe01 as root; the
+# OpenNebula CLI authenticates with oneadmin's credentials through ONE_AUTH.
+
+- name: Collect the SSH host keys of every lab host
+  ansible.builtin.command:
+    argv: "{{ ['ssh-keyscan', '-T', '10'] + groups['all'] + (groups['all'] | map('extract', hostvars, 'mgmt_ip') | list) }}"
+  register: keyscan
+  changed_when: false
+
+- name: Install the host keys for oneadmin on every host
+  ansible.builtin.copy:
+    content: "{{ keyscan.stdout }}\n"
+    dest: /var/lib/one/.ssh/known_hosts
+    owner: oneadmin
+    group: oneadmin
+    mode: "0644"
+  delegate_to: "{{ item }}"
+  loop: "{{ groups['all'] }}"
+
+- name: Register the KVM hosts and datastores
+  environment:
+    ONE_AUTH: "{{ one_auth_file }}"
+  block:
+    - name: List registered hosts
+      ansible.builtin.command: onehost list --xml
+      register: one_hosts
+      changed_when: false
+
+    - name: Add each node as a KVM host
+      ansible.builtin.command:
+        argv: [onehost, create, "{{ item }}", -i, kvm, -v, kvm]
+      loop: "{{ groups['nodes'] }}"
+      when: ("<NAME>" ~ item ~ "</NAME>") not in one_hosts.stdout
+      changed_when: true
+
+    - name: Wait until every host is monitored (state 2)
+      ansible.builtin.command:
+        argv: [onehost, show, "{{ item }}", --xml]
+      register: one_host
+      until: "'<STATE>2</STATE>' in one_host.stdout"
+      retries: 30
+      delay: 10
+      loop: "{{ groups['nodes'] }}"
+      changed_when: false
+
+    - name: Create a folder for datastore templates
+      ansible.builtin.file:
+        path: /var/lib/one/molnlab
+        state: directory
+        owner: oneadmin
+        group: oneadmin
+        mode: "0750"
+
+    - name: Write the Ceph datastore templates
+      ansible.builtin.template:
+        src: "{{ item }}.j2"
+        dest: "/var/lib/one/molnlab/{{ item }}"
+        owner: oneadmin
+        group: oneadmin
+        mode: "0640"
+      loop:
+        - ceph_system.ds
+        - ceph_images.ds
+
+    - name: List datastores
+      ansible.builtin.command: onedatastore list --xml
+      register: one_datastores
+      changed_when: false
+
+    - name: Create the Ceph datastores
+      ansible.builtin.command:
+        argv: [onedatastore, create, "/var/lib/one/molnlab/{{ item.file }}"]
+      loop:
+        - { name: "{{ one_ceph_system_ds }}", file: ceph_system.ds }
+        - { name: "{{ one_ceph_image_ds }}", file: ceph_images.ds }
+      when: ("<NAME>" ~ item.name ~ "</NAME>") not in one_datastores.stdout
+      changed_when: true
+
+    # Owner manage+use, others use: researchers may place disks and VMs here.
+    - name: Let every user use the Ceph datastores
+      ansible.builtin.command:
+        argv: [onedatastore, chmod, "{{ item }}", "604"]
+      loop:
+        - "{{ one_ceph_system_ds }}"
+        - "{{ one_ceph_image_ds }}"
+      changed_when: false
+
+    # Datastore 0 is the default local system datastore. Disabling it makes the
+    # scheduler place every VM on Ceph, so VMs survive a node failure.
+    - name: Disable the default local system datastore
+      ansible.builtin.command: onedatastore disable 0
+      changed_when: false

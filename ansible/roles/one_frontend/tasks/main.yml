@@ -1,0 +1,68 @@
+---
+- name: Install the OpenNebula front-end (oned, Sunstone/FireEdge, OneGate, OneFlow)
+  ansible.builtin.apt:
+    name:
+      - opennebula
+      - opennebula-fireedge
+      - opennebula-gate
+      - opennebula-flow
+    state: present
+    update_cache: true
+
+- name: Check whether OpenNebula has started before
+  ansible.builtin.stat:
+    path: /var/lib/one/one.db
+  register: one_db
+
+# oned reads this file only on its very first start; later changes need "oneuser passwd".
+- name: Set the oneadmin password before the first start
+  ansible.builtin.copy:
+    content: "oneadmin:{{ one_admin_password }}\n"
+    dest: "{{ one_auth_file }}"
+    owner: oneadmin
+    group: oneadmin
+    mode: "0600"
+  when: not one_db.stat.exists
+  no_log: true
+
+- name: Start and enable the OpenNebula services
+  ansible.builtin.service:
+    name: "{{ item }}"
+    state: started
+    enabled: true
+  loop:
+    - opennebula
+    - opennebula-fireedge
+    - opennebula-gate
+    - opennebula-flow
+
+- name: Wait for the OpenNebula API
+  ansible.builtin.wait_for:
+    host: 127.0.0.1
+    port: 2633
+    timeout: 180
+
+- name: Wait for Sunstone
+  ansible.builtin.wait_for:
+    host: 127.0.0.1
+    port: 2616
+    timeout: 180
+
+- name: Find oneadmin's SSH public key
+  ansible.builtin.find:
+    paths: /var/lib/one/.ssh
+    patterns: "id_*.pub"
+  register: oneadmin_keys
+
+- name: Create an SSH key for oneadmin if the package did not
+  ansible.builtin.command:
+    argv: [ssh-keygen, -t, ed25519, -N, "", -q, -f, /var/lib/one/.ssh/id_ed25519]
+    creates: /var/lib/one/.ssh/id_ed25519
+  become: true
+  become_user: oneadmin
+  when: oneadmin_keys.matched == 0
+
+- name: Read oneadmin's SSH public key
+  ansible.builtin.slurp:
+    src: "{{ (oneadmin_keys.files | map(attribute='path') | first) if oneadmin_keys.matched > 0 else '/var/lib/one/.ssh/id_ed25519.pub' }}"
+  register: oneadmin_pub_key

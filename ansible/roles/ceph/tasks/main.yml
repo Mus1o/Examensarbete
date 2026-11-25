@@ -1,0 +1,145 @@
+---
+- name: Install cephadm and the Ceph tools
+  ansible.builtin.apt:
+    name:
+      - cephadm
+      - ceph-common
+      - lvm2
+      - podman
+    state: present
+
+- name: Bootstrap the Ceph cluster on the first node
+  ansible.builtin.command:
+    argv:
+      - cephadm
+      - --image
+      - "{{ ceph_image }}"
+      - bootstrap
+      - --mon-ip
+      - "{{ mgmt_ip }}"
+      - --cluster-network
+      - "{{ ceph_cluster_network }}"
+      - --initial-dashboard-user
+      - admin
+      - --initial-dashboard-password
+      - "{{ ceph_dashboard_password }}"
+      - --dashboard-password-noupdate
+      - --skip-monitoring-stack
+    creates: /etc/ceph/ceph.conf
+  when: inventory_hostname == ceph_bootstrap_host
+  no_log: true
+
+- name: Read the cephadm SSH public key
+  ansible.builtin.slurp:
+    src: /etc/ceph/ceph.pub
+  register: ceph_pub_key
+  when: inventory_hostname == ceph_bootstrap_host
+
+- name: Let cephadm log in as root on every node
+  ansible.posix.authorized_key:
+    user: root
+    key: "{{ hostvars[ceph_bootstrap_host].ceph_pub_key.content | b64decode }}"
+    state: present
+
+- name: Configure the cluster from the bootstrap node
+  when: inventory_hostname == ceph_bootstrap_host
+  block:
+    - name: List the hosts already in the cluster
+      ansible.builtin.command: ceph orch host ls --format json
+      register: ceph_hosts
+      changed_when: false
+
+    - name: Add the other nodes to the cluster
+      ansible.builtin.command:
+        argv: [ceph, orch, host, add, "{{ item }}", "{{ hostvars[item].mgmt_ip }}"]
+      loop: "{{ groups['nodes'] }}"
+      when: item not in (ceph_hosts.stdout | from_json | map(attribute='hostname') | list)
+      changed_when: true
+
+    - name: Run a monitor on every node and two managers
+      ansible.builtin.command:
+        argv: [ceph, orch, apply, "{{ item.service }}", --placement, "{{ item.placement }}"]
+      loop:
+        - service: mon
+          placement: "{{ groups['nodes'] | length }} {{ groups['nodes'] | join(' ') }}"
+        - service: mgr
+          placement: "2 {{ groups['nodes'][:2] | join(' ') }}"
+      changed_when: false   # declarative: applying the same spec again changes nothing
+
+    - name: Turn every empty disk into an OSD
+      ansible.builtin.command: ceph orch apply osd --all-available-devices
+      changed_when: false
+
+    - name: Cap OSD memory for the small lab nodes
+      ansible.builtin.command:
+        argv: [ceph, config, set, osd, "{{ item.key }}", "{{ item.value }}"]
+      loop:
+        - { key: osd_memory_target_autotune, value: "false" }
+        - { key: osd_memory_target, value: "{{ ceph_osd_memory_target }}" }
+      changed_when: false
+
+    - name: Wait until every OSD is up
+      ansible.builtin.command: ceph osd stat --format json
+      register: osd_stat
+      until: (osd_stat.stdout | from_json).num_up_osds | int >= groups['nodes'] | length
+      retries: 60
+      delay: 10
+      changed_when: false
+
+    - name: List pools
+      ansible.builtin.command: ceph osd pool ls
+      register: ceph_pools
+      changed_when: false
+
+    - name: Create the RBD pool for OpenNebula
+      ansible.builtin.command:
+        argv: [ceph, osd, pool, create, "{{ ceph_pool }}", "{{ ceph_pool_pg_num }}"]
+      when: ceph_pool not in ceph_pools.stdout_lines
+      changed_when: true
+
+    - name: Keep three copies of all data, and write as long as two are available
+      ansible.builtin.command:
+        argv: [ceph, osd, pool, set, "{{ ceph_pool }}", "{{ item.key }}", "{{ item.value }}"]
+      loop:
+        - { key: size, value: "3" }
+        - { key: min_size, value: "2" }
+      changed_when: false
+
+    - name: Initialise the pool for RBD
+      ansible.builtin.command:
+        argv: [rbd, pool, init, "{{ ceph_pool }}"]
+      when: ceph_pool not in ceph_pools.stdout_lines
+      changed_when: true
+
+    - name: Create the Ceph user that libvirt and OpenNebula use
+      ansible.builtin.command:
+        argv:
+          - ceph
+          - auth
+          - get-or-create
+          - "client.{{ ceph_client_user }}"
+          - mon
+          - profile rbd
+          - osd
+          - "profile rbd pool={{ ceph_pool }}"
+      changed_when: false
+      no_log: true
+
+    - name: Read the client key
+      ansible.builtin.command:
+        argv: [ceph, auth, get-key, "client.{{ ceph_client_user }}"]
+      register: ceph_client_key
+      changed_when: false
+      no_log: true
+
+    - name: Read the client keyring
+      ansible.builtin.command:
+        argv: [ceph, auth, get, "client.{{ ceph_client_user }}"]
+      register: ceph_client_keyring
+      changed_when: false
+      no_log: true
+
+    - name: Generate a minimal ceph.conf for clients
+      ansible.builtin.command: ceph config generate-minimal-conf
+      register: ceph_minimal_conf
+      changed_when: false

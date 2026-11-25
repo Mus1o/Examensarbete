@@ -1,0 +1,56 @@
+---
+- name: Install base packages
+  ansible.builtin.apt:
+    name:
+      - acl
+      - ca-certificates
+      - chrony
+      - curl
+      - gnupg
+      - jq
+      - python3
+    state: present
+    update_cache: true
+    cache_valid_time: 3600
+
+- name: Keep time in sync (Ceph monitors need it)
+  ansible.builtin.service:
+    name: chrony
+    state: started
+    enabled: true
+
+- name: Remove the installer's 127.0.1.1 hostname entry
+  ansible.builtin.lineinfile:
+    path: /etc/hosts
+    regexp: '^127\.0\.1\.1\s'
+    state: absent
+
+- name: Add every lab host to /etc/hosts
+  ansible.builtin.blockinfile:
+    path: /etc/hosts
+    marker: "# {mark} MOLNLAB HOSTS (managed by Ansible)"
+    block: |
+      {% for host in groups['all'] %}
+      {{ hostvars[host].mgmt_ip }} {{ host }}.{{ lab_domain }} {{ host }}
+      {% endfor %}
+
+- name: Create the APT keyring folder
+  ansible.builtin.file:
+    path: /etc/apt/keyrings
+    state: directory
+    mode: "0755"
+
+- name: Add the OpenNebula signing key
+  ansible.builtin.get_url:
+    url: https://downloads.opennebula.io/repo/repo2.key
+    dest: /etc/apt/keyrings/opennebula.asc
+    mode: "0644"
+
+- name: Add the OpenNebula repository
+  ansible.builtin.apt_repository:
+    repo: >-
+      deb [signed-by=/etc/apt/keyrings/opennebula.asc]
+      https://downloads.opennebula.io/repo/{{ opennebula_version }}/Ubuntu/{{ ansible_distribution_version }}
+      stable opennebula
+    filename: opennebula
+    state: present

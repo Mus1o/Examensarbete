@@ -1,0 +1,30 @@
+---
+# Builds the whole private cloud. Run from fe01 through scripts/deploy.sh.
+
+- name: Prepare all hosts
+  hosts: all
+  roles:
+    - common
+
+- name: Build the Ceph storage cluster
+  hosts: nodes
+  roles:
+    - ceph
+
+- name: Install the OpenNebula front-end
+  hosts: frontend
+  roles:
+    - one_frontend
+    - ceph_client
+    - tooling
+
+- name: Install the OpenNebula KVM nodes
+  hosts: nodes
+  roles:
+    - one_node
+    - ceph_client
+
+- name: Register hosts and datastores in OpenNebula
+  hosts: frontend
+  roles:
+    - one_cloud
