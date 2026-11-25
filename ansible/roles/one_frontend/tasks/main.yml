@@ -68,5 +68,8 @@
 
 - name: Read oneadmin's SSH public key
   ansible.builtin.slurp:
-    src: "{{ (one_frontend_oneadmin_keys.files | map(attribute='path') | first) if one_frontend_oneadmin_keys.matched > 0 else '/var/lib/one/.ssh/id_ed25519.pub' }}"
+    src: >-
+      {{ (one_frontend_oneadmin_keys.files | map(attribute='path') | first)
+         if one_frontend_oneadmin_keys.matched > 0
+         else '/var/lib/one/.ssh/id_ed25519.pub' }}
   register: one_frontend_oneadmin_pub_key
