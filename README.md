@@ -53,8 +53,8 @@ flowchart LR
 
 | VM | Role | vCPU | RAM | Disks |
 |---|---|---|---|---|
-| fe01 | OpenNebula front-end, Sunstone, OneGate, OneFlow, control node | 2 | 4 GB | 40 GB |
-| node01-03 | KVM hypervisor, Ceph monitor and OSD (node01-02 also Ceph manager) | 4 | 8 GB | 40 GB system + 60 GB OSD |
+| fe01 | OpenNebula front-end, Sunstone, OneGate, OneFlow, control node | 2 | 3 GB | 25 GB |
+| node01-03 | KVM hypervisor, Ceph monitor and OSD (node01-02 also Ceph manager) | 2 | 6 GB | 25 GB system + 20 GB OSD |
 
 ## Repository layout
 
@@ -74,7 +74,7 @@ flowchart LR
 ## Requirements
 
 - Windows 10/11 Pro or Windows Server with Hyper-V, and nested virtualization support (Intel VT-x or AMD-V)
-- 32 GB RAM or more (the lab VMs use 28 GB), about 300 GB free disk, internet access
+- 32 GB RAM or more (the lab VMs use 21 GB), about 100 GB free disk (the virtual disks grow as they fill, to at most 160 GB), internet access
 - Windows OpenSSH client (`ssh`, `scp`, `ssh-keygen`), included in Windows 10/11
 - Git, to clone the repository
 
@@ -163,7 +163,7 @@ This is what a researcher at Nordljus does to get a server, without asking IT.
    | Template | For | Size |
    |---|---|---|
    | Ubuntu-server (liten) | General work, an empty Ubuntu 24.04 server | 1 vCPU, 1 GB RAM, 10 GB disk |
-   | Analysserver (JupyterLab) | Data analysis with Python, pandas, NumPy, SciPy, matplotlib | 2 vCPU, 2 GB RAM, 20 GB disk |
+   | Analysserver (JupyterLab) | Data analysis with Python, pandas, NumPy, SciPy, matplotlib | 2 vCPU, 2 GB RAM, 10 GB disk |
 
    Give it a name and click **Finish**. After about a minute the VM is **RUNNING** and shows its IP (10.10.0.100-199).
 4. **Connect**: `ssh ubuntu@<vm-ip>`.
@@ -278,7 +278,7 @@ If you also SSH to the hosts by hand, remove their old keys from your own known_
 | Problem | Cause and fix |
 |---|---|
 | `Could not create NAT 10.10.0.0/24` | Windows allows few NAT networks, and Docker Desktop or WSL may own one. List them with `Get-NetNat` and remove unused ones with `Remove-NetNat -Name <name>`, or stop Docker/WSL (`wsl --shutdown`). |
-| The VM does not start, "not enough memory" | Close other programs. Or lower `MemoryGB` in `MolnLab.Config.ps1` (nodes need at least 6 GB) and rebuild. |
+| The VM does not start, "not enough memory" | Close other programs. Or lower `MemoryGB` in `MolnLab.Config.ps1` (nodes need at least 5 GB) and rebuild. |
 | A VM does not boot the installer, or shows a Secure Boot error | Open the VM console in Hyper-V Manager. The VMs use the `MicrosoftUEFICertificateAuthority` template; rebuild with `Remove-MolnLab.ps1` if it was changed. |
 | `New-MolnLab.ps1` waits forever for the install | The installer is waiting for "Continue with autoinstall?". Run `Confirm-Autoinstall.ps1` again, or type `yes` in the VM console. |
 | `Install did not finish in 60 minutes` | Open the VM console and read the error. A slow internet connection can need `-InstallTimeoutMinutes 120`. |
@@ -286,7 +286,7 @@ If you also SSH to the hosts by hand, remove their old keys from your own known_
 | `Permission denied (publickey)` | Use the lab key: `-i $env:USERPROFILE\.molnlab\molnlab_ed25519`, user `molnadmin`. |
 | `REMOTE HOST IDENTIFICATION HAS CHANGED` | The lab was rebuilt. Run `ssh-keygen -R <ip>`. |
 | Ansible fails on a task | Fix the cause and run `.\scripts\windows\Invoke-MolnDeploy.ps1 -Step ansible` again. Every task can run twice. For more detail, SSH to fe01 and run `cd ~/molnlab/ansible && ansible-playbook site.yml -e @$HOME/.molnlab/secrets.yml -vv`. |
-| Ceph waits for OSDs | On node01: `sudo ceph orch device ls`. The 60 GB disk must show as available. If it was used before, rebuild the lab. |
+| Ceph waits for OSDs | On node01: `sudo ceph orch device ls`. The 20 GB disk must show as available. If it was used before, rebuild the lab. |
 | Terraform fails | Check that OpenNebula answers: `sudo -u oneadmin onehost list` on fe01. Then run `-Step terraform` again. |
 | A research VM stays in `PENDING` | No host has enough free RAM, or the hosts are not `on`. Check `onehost list` and stop other VMs. |
 | No IP or no SSH in a research VM | The researcher's SSH key must be added in Sunstone **before** the VM is created. Terminate the VM and create a new one. |

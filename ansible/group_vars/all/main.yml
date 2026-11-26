@@ -15,8 +15,8 @@ ceph_cluster_network: 10.10.1.0/24     # OSD replication (private Hyper-V switch
 ceph_pool: one
 ceph_pool_pg_num: 32
 ceph_client_user: libvirt
-# The lab nodes only have 8 GB RAM, so each OSD is capped at 1.5 GB (default 4 GB).
-ceph_osd_memory_target: 1610612736
+# The lab nodes only have 6 GB RAM, so each OSD is capped at 1 GB (default 4 GB).
+ceph_osd_memory_target: 1073741824
 
 # Set by scripts/deploy.sh from ~/.molnlab/secrets.yml:
 #   one_admin_password, ceph_dashboard_password, ceph_libvirt_secret_uuid

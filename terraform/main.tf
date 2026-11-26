@@ -111,10 +111,10 @@ locals {
     }
     analysis = {
       name        = "Analysserver (JupyterLab)"
-      description = "Ubuntu 24.04 med JupyterLab, pandas, NumPy, SciPy och matplotlib, redo på port 8888: 2 vCPU, 2 GB RAM, 20 GB disk."
+      description = "Ubuntu 24.04 med JupyterLab, pandas, NumPy, SciPy och matplotlib, redo på port 8888: 2 vCPU, 2 GB RAM, 10 GB disk."
       vcpu        = 2
       memory      = 2048
-      disk_mb     = 20480
+      disk_mb     = 10240
       user_data   = file("${path.module}/cloud-init/jupyterlab.yaml")
     }
   }
