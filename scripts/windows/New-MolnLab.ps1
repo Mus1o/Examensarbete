@@ -355,7 +355,8 @@ New-Item -ItemType Directory -Force -Path $isoDir, $seedRoot | Out-Null
 
 Write-Step 'Checking the host'
 $hostMemGB = [math]::Round((Get-CimInstance Win32_ComputerSystem).TotalPhysicalMemory / 1GB)
-$labMemGB = ($Vms | Measure-Object -Property MemoryGB -Sum).Sum
+# $Vms holds hashtables; Measure-Object -Property cannot read hashtable keys in PowerShell 5.1.
+$labMemGB = ($Vms | ForEach-Object { $_.MemoryGB } | Measure-Object -Sum).Sum
 Write-Host "Host RAM: $hostMemGB GB. Lab VMs need: $labMemGB GB."
 if ($hostMemGB -lt ($labMemGB + 2)) {
     Write-Warning 'The host has very little RAM left over for Windows. Close other programs, or lower MemoryGB in MolnLab.Config.ps1.'

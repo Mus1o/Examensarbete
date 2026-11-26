@@ -21,10 +21,10 @@ $Lab = @{
 $Vms = @(
     @{ Name = 'fe01';   Role = 'frontend'; HostId = 10; Cpu = 2; MemoryGB = 3; OsDiskGB = 25; OsdDiskGB = 0
        MgmtMac = '00155D0A000A'; CephMac = $null }
-    @{ Name = 'node01'; Role = 'node';     HostId = 11; Cpu = 2; MemoryGB = 6; OsDiskGB = 25; OsdDiskGB = 20
+    @{ Name = 'node01'; Role = 'node';     HostId = 11; Cpu = 2; MemoryGB = 4.5; OsDiskGB = 25; OsdDiskGB = 20
        MgmtMac = '00155D0A000B'; CephMac = '00155D0A010B' }
-    @{ Name = 'node02'; Role = 'node';     HostId = 12; Cpu = 2; MemoryGB = 6; OsDiskGB = 25; OsdDiskGB = 20
+    @{ Name = 'node02'; Role = 'node';     HostId = 12; Cpu = 2; MemoryGB = 4.5; OsDiskGB = 25; OsdDiskGB = 20
        MgmtMac = '00155D0A000C'; CephMac = '00155D0A010C' }
-    @{ Name = 'node03'; Role = 'node';     HostId = 13; Cpu = 2; MemoryGB = 6; OsDiskGB = 25; OsdDiskGB = 20
+    @{ Name = 'node03'; Role = 'node';     HostId = 13; Cpu = 2; MemoryGB = 4.5; OsDiskGB = 25; OsdDiskGB = 20
        MgmtMac = '00155D0A000D'; CephMac = '00155D0A010D' }
 )
