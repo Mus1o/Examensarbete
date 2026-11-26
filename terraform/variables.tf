@@ -28,10 +28,10 @@ variable "system_datastore_name" {
   default     = "ceph_system"
 }
 
-variable "ubuntu_image_url" {
-  description = "Ubuntu 24.04 minimal cloud image (has cloud-init, which reads the OpenNebula context)."
+variable "ubuntu_image_path" {
+  description = "Ubuntu 24.04 minimal cloud image on fe01, prepared by Ansible (roles/vm_image) so cloud-init reads the OpenNebula context."
   type        = string
-  default     = "https://cloud-images.ubuntu.com/minimal/releases/noble/release/ubuntu-24.04-minimal-cloudimg-amd64.img"
+  default     = "/var/tmp/molnlab/ubuntu-24.04-minimal-one.qcow2"
 }
 
 variable "network" {

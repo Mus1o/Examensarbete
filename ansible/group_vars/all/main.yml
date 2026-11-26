@@ -7,8 +7,17 @@ one_auth_file: /var/lib/one/.one/one_auth
 one_ceph_system_ds: ceph_system
 one_ceph_image_ds: ceph_images
 
+# Image for research VMs. Ansible prepares it on fe01 (roles/vm_image) and
+# Terraform imports it. /var/tmp is in OpenNebula's default SAFE_DIRS.
+vm_image_url: https://cloud-images.ubuntu.com/minimal/releases/noble/release/ubuntu-24.04-minimal-cloudimg-amd64.img
+vm_image_dir: /var/tmp/molnlab
+vm_image_path: /var/tmp/molnlab/ubuntu-24.04-minimal-one.qcow2
+
 # Ceph (deployed with cephadm)
-ceph_image: quay.io/ceph/ceph:v19
+# Container image for the Ceph daemons. Empty = the same version as the Ubuntu
+# ceph-common package, so the host tools and QEMU/libvirt (librbd) can read the
+# cluster keys. Newer Squid images create keys that ceph-common 19.2.3 rejects.
+ceph_image: ""
 ceph_bootstrap_host: node01
 ceph_public_network: 10.10.0.0/24      # clients, monitors (management net)
 ceph_cluster_network: 10.10.1.0/24     # OSD replication (private Hyper-V switch)

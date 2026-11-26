@@ -16,6 +16,7 @@ $Lab = @{
     Dns          = @('1.1.1.1', '9.9.9.9')
 }
 
+# The system disk (OsDiskGB) must be larger than the Ceph disk (OsdDiskGB): Ubuntu installs on the largest disk.
 # HostId is the last octet of the VM's IP on both networks.
 # MAC addresses use the Hyper-V prefix 00-15-5D and are fixed so netplan can match them.
 $Vms = @(

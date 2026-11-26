@@ -29,7 +29,11 @@ foreach ($vmName in $Name) {
     $system = Get-CimInstance -Namespace 'root\virtualization\v2' -ClassName 'Msvm_ComputerSystem' `
         -Filter "ElementName='$vmName'"
     $keyboard = Get-CimAssociatedInstance -InputObject $system -ResultClassName 'Msvm_Keyboard'
-    Invoke-CimMethod -InputObject $keyboard -MethodName 'TypeText' -Arguments @{ asciiText = 'yes' } | Out-Null
-    Invoke-CimMethod -InputObject $keyboard -MethodName 'TypeKey' -Arguments @{ keyCode = 13 } | Out-Null
+    # TypeText is not picked up by the installer prompt, so press each key on its own
+    # (Windows virtual-key codes: Y, E, S, Enter) with a short pause in between.
+    foreach ($keyCode in 0x59, 0x45, 0x53, 0x0D) {
+        Invoke-CimMethod -InputObject $keyboard -MethodName 'TypeKey' -Arguments @{ keyCode = [uint32]$keyCode } | Out-Null
+        Start-Sleep -Milliseconds 200
+    }
     Write-Host "Sent 'yes' to $vmName"
 }

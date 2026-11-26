@@ -28,3 +28,4 @@
   hosts: frontend
   roles:
     - one_cloud
+    - vm_image

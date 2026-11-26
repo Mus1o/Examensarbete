@@ -8,12 +8,24 @@
       - podman
     state: present
 
+- name: Read the installed Ceph client version
+  ansible.builtin.command: dpkg-query -W -f=${Version} ceph-common
+  register: ceph_common_version
+  changed_when: false
+  when: ceph_image | length == 0
+
+- name: Choose the Ceph container image
+  ansible.builtin.set_fact:
+    ceph_daemon_image: >-
+      {{ ceph_image if ceph_image | length > 0
+         else 'quay.io/ceph/ceph:v' ~ (ceph_common_version.stdout | regex_search('[0-9]+\.[0-9]+\.[0-9]+')) }}
+
 - name: Bootstrap the Ceph cluster on the first node
   ansible.builtin.command:
     argv:
       - cephadm
       - --image
-      - "{{ ceph_image }}"
+      - "{{ ceph_daemon_image }}"
       - bootstrap
       - --mon-ip
       - "{{ mgmt_ip }}"
@@ -54,6 +66,17 @@
         argv: [ceph, orch, host, add, "{{ item }}", "{{ hostvars[item].mgmt_ip }}"]
       loop: "{{ groups['nodes'] }}"
       when: item not in (ceph_hosts.stdout | from_json | map(attribute='hostname') | list)
+      changed_when: true
+
+    # cephadm copies ceph.conf and the admin keyring to hosts with the _admin label,
+    # so the cluster can still be managed from node02 or node03 if node01 is down.
+    - name: Let every node manage the cluster
+      ansible.builtin.command:
+        argv: [ceph, orch, host, label, add, "{{ item }}", _admin]
+      loop: "{{ groups['nodes'] }}"
+      when: >-
+        '_admin' not in (ceph_hosts.stdout | from_json
+        | selectattr('hostname', 'equalto', item) | map(attribute='labels') | first | default([]))
       changed_when: true
 
     - name: Run a monitor on every node and two managers

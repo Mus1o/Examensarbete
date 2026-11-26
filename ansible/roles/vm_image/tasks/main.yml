@@ -1,0 +1,48 @@
+---
+# Prepares the Ubuntu image that research VMs boot from. Terraform imports the
+# result into the Ceph image datastore (see terraform/variables.tf).
+
+- name: Install the image tools
+  ansible.builtin.apt:
+    name: qemu-utils
+    state: present
+
+- name: Create the image folder
+  ansible.builtin.file:
+    path: "{{ vm_image_dir }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Download the Ubuntu cloud image
+  ansible.builtin.get_url:
+    url: "{{ vm_image_url }}"
+    checksum: "sha256:{{ vm_image_url | dirname }}/SHA256SUMS"
+    dest: "{{ vm_image_dir }}/ubuntu-cloudimg.img"
+    mode: "0644"
+  register: vm_image_download
+
+- name: Copy the image preparation script
+  ansible.builtin.copy:
+    src: prepare-image.sh
+    dest: /usr/local/sbin/molnlab-prepare-image
+    owner: root
+    group: root
+    mode: "0755"
+
+# Runs again only when a new cloud image was downloaded.
+- name: Make cloud-init read the OpenNebula context
+  ansible.builtin.command:
+    argv:
+      - /usr/local/sbin/molnlab-prepare-image
+      - "{{ vm_image_dir }}/ubuntu-cloudimg.img"
+      - "{{ vm_image_path }}"
+    creates: "{{ omit if vm_image_download is changed else vm_image_path }}"
+
+- name: Let OpenNebula read the prepared image
+  ansible.builtin.file:
+    path: "{{ vm_image_path }}"
+    owner: root
+    group: root
+    mode: "0644"

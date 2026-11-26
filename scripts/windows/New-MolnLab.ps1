@@ -13,11 +13,12 @@
 
     Each VM boots the Ubuntu Server live ISO plus a small CIDATA seed ISO that holds an
     autoinstall config (static IP, hostname, SSH key, admin user). The installer asks
-    "Continue with autoinstall?" once per VM: answer "yes" in the VM console, or run
-    Confirm-Autoinstall.ps1 from a second PowerShell window.
+    "Continue with autoinstall?" once per VM; the script answers "yes" through the Hyper-V
+    virtual keyboard (Confirm-Autoinstall.ps1 does the same by hand).
 
-    When every VM has installed and powered off, the script removes the ISOs, switches
-    boot to the system disk, starts the VMs and waits until SSH answers.
+    An install is done when the VM powers off, or reboots into the new system and accepts
+    the lab SSH key. The script then ejects the ISOs, boots from the system disk and waits
+    until SSH answers.
 
     The script is safe to re-run: existing switches, keys, ISOs and VMs are kept.
 
@@ -219,7 +220,7 @@ autoinstall:
     layout:
       name: direct
       match:
-        size: smallest
+        size: largest
   network:
 $network
   ssh:
@@ -321,25 +322,75 @@ function New-LabVm {
     return $true
 }
 
-function Complete-LabVm {
+function Get-OsDiskBytes {
     param([hashtable]$Vm)
-    Get-VMDvdDrive -VMName $Vm.Name | Remove-VMDvdDrive
-    $osDrive = Get-VMHardDiskDrive -VMName $Vm.Name | Sort-Object ControllerLocation | Select-Object -First 1
-    Set-VMFirmware -VMName $Vm.Name -FirstBootDevice $osDrive
-    Start-VM -Name $Vm.Name
+    $path = Join-Path $LabRoot "vms\$($Vm.Name)\$($Vm.Name)-os.vhdx"
+    if (Test-Path $path) { return (Get-Item $path).Length }
+    return 0
+}
+
+function Test-LabLogin {
+    # True when the installed system accepts the lab key. The installer's live session
+    # also runs an SSH server, but it does not know this key, so it cannot fool the check.
+    param([hashtable]$Vm)
+    $ip = "$($Lab.MgmtPrefix).$($Vm.HostId)"
+    $knownHosts = Join-Path $env:TEMP 'molnlab-probe-known_hosts'
+    $savedPreference = $ErrorActionPreference
+    $ErrorActionPreference = 'Continue'   # in PowerShell 5.1, ssh's stderr must not stop the script
+    try {
+        & ssh.exe -i $Lab.SshKeyPath -o BatchMode=yes -o ConnectTimeout=5 -o StrictHostKeyChecking=no `
+            -o "UserKnownHostsFile=$knownHosts" "$($Lab.AdminUser)@$ip" true 2>&1 | Out-Null
+        return ($LASTEXITCODE -eq 0)
+    }
+    finally {
+        $ErrorActionPreference = $savedPreference
+        Remove-Item $knownHosts -Force -ErrorAction SilentlyContinue
+    }
+}
+
+function Test-LabInstalled {
+    # The installer either powers the VM off or reboots it into the new system.
+    param([hashtable]$Vm)
+    if ((Get-VM -Name $Vm.Name).State -eq 'Off') { return ((Get-OsDiskBytes -Vm $Vm) -gt 1GB) }
+    return (Test-LabLogin -Vm $Vm)
+}
+
+function Complete-LabVm {
+    # Ejects the installer and seed ISOs and boots from the system disk. Safe to run again.
+    # The empty DVD drives stay: the installer ejects its own media, and Hyper-V then
+    # refuses to remove such a drive ("cannot be found").
+    param([hashtable]$Vm)
+    $dvdsWithMedia = @(Get-VMDvdDrive -VMName $Vm.Name | Where-Object { $_.Path })
+    $firstBoot = (Get-VMFirmware -VMName $Vm.Name).BootOrder | Select-Object -First 1
+    $bootsFromDisk = $firstBoot -and $firstBoot.Device -and $firstBoot.Device.GetType().Name -like '*HardDiskDrive*'
+    if ($dvdsWithMedia.Count -gt 0 -or -not $bootsFromDisk) {
+        if ((Get-VM -Name $Vm.Name).State -ne 'Off') { Stop-VM -Name $Vm.Name -Force }
+        if ((Get-VM -Name $Vm.Name).State -ne 'Off') { Stop-VM -Name $Vm.Name -TurnOff -Force }
+        foreach ($dvd in $dvdsWithMedia) {
+            Set-VMDvdDrive -VMName $Vm.Name -ControllerNumber $dvd.ControllerNumber -ControllerLocation $dvd.ControllerLocation -Path $null
+        }
+        $osDrive = Get-VMHardDiskDrive -VMName $Vm.Name | Sort-Object ControllerLocation | Select-Object -First 1
+        Set-VMFirmware -VMName $Vm.Name -FirstBootDevice $osDrive
+    }
+    if ((Get-VM -Name $Vm.Name).State -eq 'Off') { Start-VM -Name $Vm.Name }
+}
+
+function Test-LabSsh {
+    param([string]$Ip)
+    $client = New-Object System.Net.Sockets.TcpClient
+    try {
+        $async = $client.BeginConnect($Ip, 22, $null, $null)
+        return ($async.AsyncWaitHandle.WaitOne(2000) -and $client.Connected)
+    }
+    catch { return $false }
+    finally { $client.Close() }
 }
 
 function Wait-LabSsh {
     param([string]$Ip, [int]$TimeoutSeconds = 600)
     $deadline = (Get-Date).AddSeconds($TimeoutSeconds)
     while ((Get-Date) -lt $deadline) {
-        $client = New-Object System.Net.Sockets.TcpClient
-        try {
-            $async = $client.BeginConnect($Ip, 22, $null, $null)
-            if ($async.AsyncWaitHandle.WaitOne(2000) -and $client.Connected) { return $true }
-        }
-        catch { Write-Verbose "SSH on $Ip not ready yet" }
-        finally { $client.Close() }
+        if (Test-LabSsh -Ip $Ip) { return $true }
         Start-Sleep -Seconds 5
     }
     return $false
@@ -354,6 +405,11 @@ $seedRoot = Join-Path $LabRoot 'seed'
 New-Item -ItemType Directory -Force -Path $isoDir, $seedRoot | Out-Null
 
 Write-Step 'Checking the host'
+# Ubuntu is installed on the largest disk, so the Ceph (OSD) disk must be the smaller one.
+$badDisks = @($Vms | Where-Object { $_.OsdDiskGB -ge $_.OsDiskGB })
+if ($badDisks.Count -gt 0) {
+    throw "OsdDiskGB must be smaller than OsDiskGB in MolnLab.Config.ps1 (check: $(($badDisks | ForEach-Object { $_.Name }) -join ', '))."
+}
 $hostMemGB = [math]::Round((Get-CimInstance Win32_ComputerSystem).TotalPhysicalMemory / 1GB)
 # $Vms holds hashtables; Measure-Object -Property cannot read hashtable keys in PowerShell 5.1.
 $labMemGB = ($Vms | ForEach-Object { $_.MemoryGB } | Measure-Object -Sum).Sum
@@ -375,7 +431,6 @@ Write-Step 'Creating Hyper-V networks'
 Initialize-LabNetwork
 
 Write-Step 'Creating seed ISOs and VMs'
-$created = @()
 foreach ($vm in $Vms) {
     $seedDir = Join-Path $seedRoot $vm.Name
     New-Item -ItemType Directory -Force -Path $seedDir | Out-Null
@@ -390,36 +445,40 @@ foreach ($vm in $Vms) {
         if (Test-Path $seedIso) { Remove-Item $seedIso -Force }
         New-CidataIso -SourceDir $seedDir -Path $seedIso
     }
-
-    if (New-LabVm -Vm $vm -InstallerIso $installerIso -SeedIso $seedIso) { $created += $vm }
+    New-LabVm -Vm $vm -InstallerIso $installerIso -SeedIso $seedIso | Out-Null
 }
 
-if ($created.Count -gt 0) {
-    Write-Step 'Starting the unattended installs'
-    $created | ForEach-Object { Start-VM -Name $_.Name }
-    Write-Host 'Each installer asks "Continue with autoinstall? (yes|no)".'
-    Write-Host 'Answer "yes" in each VM console (vmconnect), or run this in another admin PowerShell:' -ForegroundColor Yellow
-    Write-Host "    $PSScriptRoot\Confirm-Autoinstall.ps1" -ForegroundColor Yellow
-    Write-Host 'Each VM powers off by itself when its install is done.'
+# A VM still needs its install while the installer ISO is in its DVD drive and it is not installed yet.
+$toInstall = @($Vms | Where-Object {
+        @(Get-VMDvdDrive -VMName $_.Name | Where-Object { $_.Path -eq $installerIso }).Count -gt 0 -and
+        -not (Test-LabInstalled -Vm $_)
+    })
+if ($toInstall.Count -gt 0) {
+    Write-Step "Installing Ubuntu on: $(($toInstall | ForEach-Object { $_.Name }) -join ', ')"
+    $toInstall | Where-Object { (Get-VM -Name $_.Name).State -eq 'Off' } | ForEach-Object { Start-VM -Name $_.Name }
+    Write-Host 'The installer asks "Continue with autoinstall? (yes|no)". This script answers "yes" by itself.'
 
     $deadline = (Get-Date).AddMinutes($InstallTimeoutMinutes)
     do {
         Start-Sleep -Seconds 20
-        $running = @($created | Where-Object { (Get-VM -Name $_.Name).State -ne 'Off' })
-        Write-Host ("[{0:HH:mm:ss}] Installing: {1}" -f (Get-Date), (($running | ForEach-Object Name) -join ', '))
+        $running = @($toInstall | Where-Object { -not (Test-LabInstalled -Vm $_) })
+        foreach ($vm in $running) {
+            $state = Get-VM -Name $vm.Name
+            # Booted, but nothing written to the system disk yet: the installer waits for "yes".
+            if ($state.State -eq 'Running' -and $state.Uptime.TotalSeconds -gt 90 -and (Get-OsDiskBytes -Vm $vm) -lt 20MB) {
+                & (Join-Path $PSScriptRoot 'Confirm-Autoinstall.ps1') -Name $vm.Name
+            }
+        }
+        Write-Host ("[{0:HH:mm:ss}] Installing: {1}" -f (Get-Date), (($running | ForEach-Object { $_.Name }) -join ', '))
     } while ($running.Count -gt 0 -and (Get-Date) -lt $deadline)
 
     if ($running.Count -gt 0) {
-        throw "Install did not finish in $InstallTimeoutMinutes minutes for: $(($running | ForEach-Object Name) -join ', '). Check the VM consoles."
+        throw "Install did not finish in $InstallTimeoutMinutes minutes for: $(($running | ForEach-Object { $_.Name }) -join ', '). Check the VM consoles."
     }
+}
 
-    Write-Step 'Booting the installed systems'
-    $created | ForEach-Object { Complete-LabVm -Vm $_ }
-}
-else {
-    Write-Step 'All VMs already exist; making sure they run'
-    $Vms | Where-Object { (Get-VM -Name $_.Name).State -eq 'Off' } | ForEach-Object { Start-VM -Name $_.Name }
-}
+Write-Step 'Booting the installed systems from disk'
+$Vms | ForEach-Object { Complete-LabVm -Vm $_ }
 
 Write-Step 'Waiting for SSH'
 $failed = @()

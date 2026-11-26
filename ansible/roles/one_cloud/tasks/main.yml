@@ -10,7 +10,8 @@
 
 - name: Install the host keys for oneadmin on every host
   ansible.builtin.copy:
-    content: "{{ one_cloud_keyscan.stdout }}\n"
+    # Sorted: ssh-keyscan answers in random order, which would rewrite the file every run.
+    content: "{{ one_cloud_keyscan.stdout_lines | sort | join('\n') }}\n"
     dest: /var/lib/one/.ssh/known_hosts
     owner: oneadmin
     group: oneadmin

@@ -47,6 +47,12 @@ resource "opennebula_user" "researcher" {
   password      = random_password.researcher[each.key].result
   auth_driver   = "core"
   primary_group = opennebula_group.research[each.value].id
+
+  # Researchers add their own SSH key in Sunstone, and OpenNebula fills in usage
+  # counters (quotas) once they start VMs. Terraform must not reset either.
+  lifecycle {
+    ignore_changes = [ssh_public_key, quotas]
+  }
 }
 
 # ---------------------------------------------------------------- network
@@ -74,12 +80,12 @@ resource "opennebula_virtual_network" "research" {
 
 # ---------------------------------------------------------------- image
 
-# The Ceph datastore converts the qcow2 download to a raw RBD image.
+# The Ceph datastore converts the prepared qcow2 file to a raw RBD image.
 resource "opennebula_image" "ubuntu" {
   name         = "Ubuntu 24.04 minimal"
   description  = "Ubuntu 24.04 LTS minimal cloud image"
   datastore_id = data.opennebula_datastore.images.id
-  path         = var.ubuntu_image_url
+  path         = var.ubuntu_image_path
   type         = "OS"
   dev_prefix   = "vd"
   driver       = "raw"
@@ -92,6 +98,11 @@ resource "opennebula_image" "ubuntu" {
 locals {
   # Every VM lands on Ceph so it survives the loss of a node.
   ceph_ds_requirement = "NAME = \"${var.system_datastore_name}\""
+
+  # Give VMs the node's real CPU. QEMU's default model lacks SSE4.2 (x86-64-v2),
+  # which current NumPy and pandas wheels require. All nodes have the same CPU,
+  # so live migration still works.
+  vm_cpu_model = "host-passthrough"
 
   base_context = {
     NETWORK           = "YES"
@@ -120,6 +131,22 @@ locals {
   }
 }
 
+# The OpenNebula provider (1.5) does not apply changes to the blocks of an existing
+# template (disk, cpumodel ...). This fingerprint of everything a template is built
+# from makes Terraform replace the template instead. VMs already running are not touched.
+resource "terraform_data" "template_fingerprint" {
+  for_each = local.vm_templates
+
+  input = sha256(jsonencode({
+    template   = each.value
+    context    = local.base_context
+    cpu_model  = local.vm_cpu_model
+    datastore  = local.ceph_ds_requirement
+    image_id   = opennebula_image.ubuntu.id
+    network_id = opennebula_virtual_network.research.id
+  }))
+}
+
 resource "opennebula_template" "catalogue" {
   for_each = local.vm_templates
 
@@ -140,6 +167,10 @@ resource "opennebula_template" "catalogue" {
     boot = "disk0"
   }
 
+  cpumodel {
+    model = local.vm_cpu_model
+  }
+
   graphics {
     type   = "VNC"
     listen = "0.0.0.0"
@@ -157,5 +188,9 @@ resource "opennebula_template" "catalogue" {
 
   features {
     guest_agent = "YES"
+  }
+
+  lifecycle {
+    replace_triggered_by = [terraform_data.template_fingerprint[each.key]]
   }
 }

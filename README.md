@@ -62,11 +62,12 @@ flowchart LR
 |---|---|
 | `scripts/windows/MolnLab.Config.ps1` | Lab settings: names, IPs, MACs, sizes |
 | `scripts/windows/New-MolnLab.ps1` | Creates switches, NAT, VMs and the unattended Ubuntu install |
-| `scripts/windows/Confirm-Autoinstall.ps1` | Answers the installer's "Continue with autoinstall?" in every VM |
+| `scripts/windows/Confirm-Autoinstall.ps1` | Types "yes" at the installer's "Continue with autoinstall?" (`New-MolnLab.ps1` calls it by itself; run it by hand only if a VM is stuck) |
 | `scripts/windows/Invoke-MolnDeploy.ps1` | Copies the code to fe01 and runs `deploy.sh` there |
 | `scripts/windows/Remove-MolnLab.ps1` | Deletes the lab so it can be rebuilt from scratch |
 | `scripts/deploy.sh` | On fe01: generates passwords, runs Ansible, then Terraform |
-| `ansible/` | Roles `common`, `ceph`, `one_frontend`, `one_node`, `ceph_client`, `one_cloud`, `tooling` |
+| `ansible/` | Roles `common`, `ceph`, `one_frontend`, `one_node`, `ceph_client`, `one_cloud`, `vm_image`, `tooling` |
+| `ansible/roles/vm_image/` | Downloads the Ubuntu 24.04 minimal cloud image on fe01, checks its checksum and prepares it for OpenNebula (`/var/tmp/molnlab/ubuntu-24.04-minimal-one.qcow2`) |
 | `terraform/` | Research groups and quotas, researcher accounts, network, image, VM templates |
 | `terraform/cloud-init/` | First-boot configuration of the catalogue VMs |
 | `.github/workflows/ci.yml` | Lint and validation on every push: ansible-lint, terraform validate, ShellCheck, PSScriptAnalyzer |
@@ -116,13 +117,13 @@ Run in an **administrator** PowerShell from the repository root.
    .\scripts\windows\New-MolnLab.ps1
    ```
    It also creates the SSH key `%USERPROFILE%\.molnlab\molnlab_ed25519`. Every lab host trusts only this key.
-2. After 1-2 minutes each installer asks "Continue with autoinstall?". In a second admin PowerShell:
+2. After 1-2 minutes each installer asks "Continue with autoinstall?". `New-MolnLab.ps1` types "yes"
+   in every VM by itself. If a VM still waits at the question, answer it from a second admin PowerShell:
    ```powershell
-   .\scripts\windows\Confirm-Autoinstall.ps1
+   .\scripts\windows\Confirm-Autoinstall.ps1 -Name node02
    ```
-   To answer for one VM only: `.\scripts\windows\Confirm-Autoinstall.ps1 -Name node02`.
    `New-MolnLab.ps1` then waits for the installs (up to 60 minutes, change with `-InstallTimeoutMinutes`),
-   boots the systems and checks SSH. It ends with every host answering on SSH.
+   ejects the ISOs, boots the systems from disk and checks SSH. It ends with every host answering on SSH.
 3. Deploy Ceph, OpenNebula and the service catalogue (takes 20-40 minutes):
    ```powershell
    .\scripts\windows\Invoke-MolnDeploy.ps1
@@ -130,6 +131,21 @@ Run in an **administrator** PowerShell from the repository root.
    At the end it prints the portal address and where the passwords are.
 
 Every step can be re-run safely. `Invoke-MolnDeploy.ps1 -Step ansible` or `-Step terraform` runs one part only.
+
+What the deploy does that is worth knowing:
+
+- **Ceph version.** The Ceph container image follows the installed `ceph-common` package
+  (for example `quay.io/ceph/ceph:v19.2.3`), so the client tools can read the cluster's keys.
+  Set `ceph_image` in `ansible/group_vars/all/main.yml` to pin another image.
+- **Ceph admin on every node.** All three nodes get the `_admin` label, so `ceph -s` works on any node,
+  also when node01 is down.
+- **VM image.** Ansible downloads the Ubuntu minimal cloud image to fe01 and adds a cloud-init setting
+  (`datasource_list: [ OpenNebula, None ]`). Without it cloud-init can miss the OpenNebula context CD
+  and the VM gets no network or SSH key. Terraform registers the prepared file as the image.
+- **CPU model.** The templates use `host-passthrough`, so the VMs see the node's real CPU.
+  NumPy 2.5 and later need x86-64-v2 instructions that QEMU's default CPU model lacks.
+- **Template changes.** The OpenNebula Terraform provider does not update the disk or CPU blocks of an
+  existing template. `main.tf` therefore replaces a template when its content changes. Running VMs are not affected.
 
 ## Access
 
@@ -226,8 +242,8 @@ Run on fe01 (`ssh ... molnadmin@10.10.0.10`) unless another host is named.
 
 | Check | Command | Healthy result |
 |---|---|---|
-| Ceph cluster (on node01) | `sudo ceph -s` | `HEALTH_OK`, 3 mons, 3 OSDs up and in |
-| Ceph pool | `sudo ceph osd pool get one size` (on node01) | `size: 3` |
+| Ceph cluster (on any node) | `sudo ceph -s` | `HEALTH_OK`, 3 mons, 3 OSDs up and in |
+| Ceph pool (on any node) | `sudo ceph osd pool get one size` | `size: 3` |
 | KVM hosts | `sudo -u oneadmin onehost list` | node01-03 in state `on` |
 | Datastores | `sudo -u oneadmin onedatastore list` | `ceph_system` and `ceph_images` with free space |
 | VMs | `sudo -u oneadmin onevm list` | research VMs in state `runn` |
@@ -280,7 +296,8 @@ If you also SSH to the hosts by hand, remove their old keys from your own known_
 | `Could not create NAT 10.10.0.0/24` | Windows allows few NAT networks, and Docker Desktop or WSL may own one. List them with `Get-NetNat` and remove unused ones with `Remove-NetNat -Name <name>`, or stop Docker/WSL (`wsl --shutdown`). |
 | The VM does not start, "not enough memory" | Close other programs. Or lower `MemoryGB` in `MolnLab.Config.ps1` (nodes need at least 4.5 GB) and rebuild. |
 | A VM does not boot the installer, or shows a Secure Boot error | Open the VM console in Hyper-V Manager. The VMs use the `MicrosoftUEFICertificateAuthority` template; rebuild with `Remove-MolnLab.ps1` if it was changed. |
-| `New-MolnLab.ps1` waits forever for the install | The installer is waiting for "Continue with autoinstall?". Run `Confirm-Autoinstall.ps1` again, or type `yes` in the VM console. |
+| `New-MolnLab.ps1` waits forever for the install | The installer is waiting for "Continue with autoinstall?". Run `Confirm-Autoinstall.ps1 -Name <vm>`, or type `yes` in the VM console. |
+| Ceph commands fail with `Malformed input` | The Ceph image is newer than `ceph-common` on the nodes. Leave `ceph_image` empty so the versions match, remove the cluster (`sudo cephadm rm-cluster --fsid <fsid> --force --zap-osds` on every node) and run `-Step ansible` again. |
 | `Install did not finish in 60 minutes` | Open the VM console and read the error. A slow internet connection can need `-InstallTimeoutMinutes 120`. |
 | `does not answer on SSH` | Check that the VM is running and has the right IP in its console (`ip a`). Ping `10.10.0.1` from the VM to test the NAT. |
 | `Permission denied (publickey)` | Use the lab key: `-i $env:USERPROFILE\.molnlab\molnlab_ed25519`, user `molnadmin`. |
@@ -289,8 +306,10 @@ If you also SSH to the hosts by hand, remove their old keys from your own known_
 | Ceph waits for OSDs | On node01: `sudo ceph orch device ls`. The 20 GB disk must show as available. If it was used before, rebuild the lab. |
 | Terraform fails | Check that OpenNebula answers: `sudo -u oneadmin onehost list` on fe01. Then run `-Step terraform` again. |
 | A research VM stays in `PENDING` | No host has enough free RAM, or the hosts are not `on`. Check `onehost list` and stop other VMs. |
-| No IP or no SSH in a research VM | The researcher's SSH key must be added in Sunstone **before** the VM is created. Terminate the VM and create a new one. |
+| No IP or no SSH in a research VM | The researcher's SSH key must be added in Sunstone **before** the VM is created. Terminate the VM and create a new one. If no VM gets a network, the image was not prepared: run `-Step ansible` (role `vm_image`), then `-Step terraform`. |
+| A new VM fails right after another was terminated | The group quota still counts the old VM for a few seconds. Wait a minute and try again. |
 | JupyterLab does not answer on port 8888 | It installs at first boot. Wait 5 minutes, then check in the VM: `systemctl status jupyterlab` and `sudo cloud-init status --long`. |
+| JupyterLab or NumPy fails with an `X86_V2` error | The VM was created from a template without `host-passthrough`. Run `-Step terraform` to replace the templates, then create the VM again. |
 
 Log files:
 

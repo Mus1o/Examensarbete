@@ -38,18 +38,27 @@ if (-not (Test-Path $key)) { throw "SSH key not found: $key. Run New-MolnLab.ps1
 
 function Invoke-Native {
     param([string]$File, [string[]]$Arguments)
-    & $File @Arguments
+    # Judge success by the exit code only. With 'Stop', Windows PowerShell turns any
+    # stderr line (such as ssh's "Permanently added ... to known hosts") into an error
+    # when the output is redirected.
+    $ErrorActionPreference = 'Continue'
+    & $File @Arguments 2>&1 | ForEach-Object { "$_" }
     if ($LASTEXITCODE -ne 0) { throw "$File exited with code $LASTEXITCODE" }
 }
 
 Write-Host "==> Copying the automation to $target" -ForegroundColor Cyan
 # Terraform state lives in ~/.molnlab on fe01, so the code folders can be replaced safely.
+# Pack the code with tar (built into Windows 10/11) so local Terraform caches, state
+# and secrets never leave this PC.
+$bundle = Join-Path $env:TEMP 'molnlab-deploy.tar'
+Invoke-Native tar.exe @('-cf', $bundle, '-C', $repoRoot,
+    '--exclude=.terraform', '--exclude=.terraform.lock.hcl', '--exclude=*.tfstate*',
+    '--exclude=*.tfvars', '--exclude=secrets.*', '--exclude=__pycache__',
+    'ansible', 'terraform', 'scripts')
 Invoke-Native ssh ($sshOpts + @($target, 'rm -rf ~/molnlab && mkdir -p ~/molnlab ~/.ssh && chmod 700 ~/.ssh'))
-Invoke-Native scp ($sshOpts + @('-q', '-r',
-        (Join-Path $repoRoot 'ansible'),
-        (Join-Path $repoRoot 'terraform'),
-        (Join-Path $repoRoot 'scripts'),
-        "${target}:molnlab/"))
+Invoke-Native scp ($sshOpts + @('-q', $bundle, "${target}:molnlab/deploy.tar"))
+Invoke-Native ssh ($sshOpts + @($target, 'tar -xf ~/molnlab/deploy.tar -C ~/molnlab && rm ~/molnlab/deploy.tar'))
+Remove-Item $bundle
 Invoke-Native scp ($sshOpts + @('-q', $key, "${target}:.ssh/molnlab_ed25519"))
 Invoke-Native ssh ($sshOpts + @($target, 'chmod 600 ~/.ssh/molnlab_ed25519'))
 
