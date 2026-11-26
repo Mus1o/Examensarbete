@@ -67,9 +67,13 @@ function Get-UbuntuIso {
     if ($existing) { return $existing.FullName }
 
     $base = 'https://releases.ubuntu.com/noble'
+    # The server sends no Content-Type, so PowerShell returns the body as bytes, not text.
     $sums = (Invoke-WebRequest -Uri "$base/SHA256SUMS" -UseBasicParsing).Content
-    $match = [regex]::Match($sums, '(?m)^([0-9a-f]{64}) \*?(ubuntu-24\.04(?:\.\d+)?-live-server-amd64\.iso)$')
-    if (-not $match.Success) { throw 'Could not find the live server ISO in SHA256SUMS.' }
+    if ($sums -is [byte[]]) { $sums = [Text.Encoding]::ASCII.GetString($sums) }
+    # SHA256SUMS can list several point releases (24.04.3, 24.04.4, ...). Take the newest.
+    $match = [regex]::Matches($sums, '(?m)^([0-9a-f]{64}) \*?(ubuntu-24\.04(\.\d+)?-live-server-amd64\.iso)$') |
+        Sort-Object { [int]('0' + $_.Groups[3].Value.TrimStart('.')) } -Descending | Select-Object -First 1
+    if (-not $match) { throw 'Could not find the live server ISO in SHA256SUMS.' }
     $hash = $match.Groups[1].Value
     $name = $match.Groups[2].Value
     $target = Join-Path $Folder $name
