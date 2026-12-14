@@ -10,12 +10,6 @@ variable "one_admin_password" {
   sensitive   = true
 }
 
-variable "sunstone_url" {
-  description = "Address researchers open in the browser."
-  type        = string
-  default     = "http://10.10.0.10:2616/fireedge/sunstone"
-}
-
 variable "image_datastore_name" {
   description = "Ceph image datastore created by Ansible."
   type        = string
@@ -87,5 +81,4 @@ variable "researchers" {
     "lisa.berg"   = "biologi"
     "amir.nasser" = "dataanalys"
   }
-
 }

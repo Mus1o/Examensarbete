@@ -1,8 +1,3 @@
-output "sunstone_url" {
-  description = "Self-service portal."
-  value       = var.sunstone_url
-}
-
 output "templates" {
   description = "VM templates researchers can launch."
   value       = { for k, t in opennebula_template.catalogue : t.name => t.id }

@@ -19,7 +19,6 @@ vm_image_path: /var/tmp/molnlab/ubuntu-24.04-minimal-one.qcow2
 # cluster keys. Newer Squid images create keys that ceph-common 19.2.3 rejects.
 ceph_image: ""
 ceph_bootstrap_host: node01
-ceph_public_network: 10.10.0.0/24      # clients, monitors (management net)
 ceph_cluster_network: 10.10.1.0/24     # OSD replication (private Hyper-V switch)
 ceph_pool: one
 ceph_pool_pg_num: 32

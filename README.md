@@ -139,9 +139,17 @@ What the deploy does that is worth knowing:
   Set `ceph_image` in `ansible/group_vars/all/main.yml` to pin another image.
 - **Ceph admin on every node.** All three nodes get the `_admin` label, so `ceph -s` works on any node,
   also when node01 is down.
-- **VM image.** Ansible downloads the Ubuntu minimal cloud image to fe01 and adds a cloud-init setting
-  (`datasource_list: [ OpenNebula, None ]`). Without it cloud-init can miss the OpenNebula context CD
-  and the VM gets no network or SSH key. Terraform registers the prepared file as the image.
+- **VM image.** Ansible downloads the Ubuntu minimal cloud image to fe01 and prepares it so cloud-init
+  always reads the OpenNebula context CD: a cloud-init setting (`datasource_list: [ OpenNebula, None ]`)
+  and a step before cloud-init that loads the CD driver and waits up to 30 s for the CD.
+  The image boots without an initrd, so the CD shows up late; without the wait about every second VM
+  booted with no network, hostname or SSH key. Terraform registers the prepared file as the image.
+- **Image updates.** When the prepared image changes (new script or new Ubuntu release), Terraform
+  creates a new image, named after its checksum, and new templates, then deletes the old image.
+  OpenNebula does not delete an image that running VMs use; the deploy then stops with
+  `Cannot delete image`, but new VMs already get the new image. Run `-Step terraform` again once those VMs are terminated.
+  A lab built before the checksum tracking was added only renames its image on the first run. Replace it once on fe01:
+  `cd ~/molnlab/terraform && terraform apply -replace=opennebula_image.ubuntu` (with `TF_VAR_one_admin_password` set as in `scripts/deploy.sh`).
 - **CPU model.** The templates use `host-passthrough`, so the VMs see the node's real CPU.
   NumPy 2.5 and later need x86-64-v2 instructions that QEMU's default CPU model lacks.
 - **Template changes.** The OpenNebula Terraform provider does not update the disk or CPU blocks of an
@@ -306,7 +314,8 @@ If you also SSH to the hosts by hand, remove their old keys from your own known_
 | Ceph waits for OSDs | On node01: `sudo ceph orch device ls`. The 20 GB disk must show as available. If it was used before, rebuild the lab. |
 | Terraform fails | Check that OpenNebula answers: `sudo -u oneadmin onehost list` on fe01. Then run `-Step terraform` again. |
 | A research VM stays in `PENDING` | No host has enough free RAM, or the hosts are not `on`. Check `onehost list` and stop other VMs. |
-| No IP or no SSH in a research VM | The researcher's SSH key must be added in Sunstone **before** the VM is created. Terminate the VM and create a new one. If no VM gets a network, the image was not prepared: run `-Step ansible` (role `vm_image`), then `-Step terraform`. |
+| No IP or no SSH in a research VM | The researcher's SSH key must be added in Sunstone **before** the VM is created. Terminate the VM and create a new one. If the VM console shows `ubuntu login:` instead of the VM name, cloud-init missed the context CD: reboot the VM, and check that the image is up to date (`-Step ansible`, then `-Step terraform`). In the VM, `journalctl -b \| grep molnlab:` shows how long it waited for the CD. |
+| `Cannot delete image. There are N VMs using it` | The image was updated while VMs still use the old one. New VMs already use the new image. Run `-Step terraform` again once the old VMs are terminated (`sudo -u oneadmin oneimage list` shows which image is in use). |
 | A new VM fails right after another was terminated | The group quota still counts the old VM for a few seconds. Wait a minute and try again. |
 | JupyterLab does not answer on port 8888 | It installs at first boot. Wait 5 minutes, then check in the VM: `systemctl status jupyterlab` and `sudo cloud-init status --long`. |
 | JupyterLab or NumPy fails with an `X86_V2` error | The VM was created from a template without `host-passthrough`. Run `-Step terraform` to replace the templates, then create the VM again. |

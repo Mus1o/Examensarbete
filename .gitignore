@@ -8,7 +8,6 @@ secrets.yml
 # Lab build output (ISOs, seed images, VM disks)
 *.iso
 *.vhdx
-build/
 
 # Terraform
 .terraform/
@@ -17,7 +16,6 @@ build/
 *.tfstate.*
 crash.log
 *.tfvars
-!example.tfvars
 
 # Python / Ansible
 __pycache__/

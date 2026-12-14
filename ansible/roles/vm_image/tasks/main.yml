@@ -30,19 +30,35 @@
     owner: root
     group: root
     mode: "0755"
+  register: vm_image_script
 
-# Runs again only when a new cloud image was downloaded.
+# Runs again only when a new cloud image was downloaded or the script changed.
 - name: Make cloud-init read the OpenNebula context
   ansible.builtin.command:
     argv:
       - /usr/local/sbin/molnlab-prepare-image
       - "{{ vm_image_dir }}/ubuntu-cloudimg.img"
       - "{{ vm_image_path }}"
-    creates: "{{ omit if vm_image_download is changed else vm_image_path }}"
+    creates: "{{ omit if (vm_image_download is changed or vm_image_script is changed) else vm_image_path }}"
 
 - name: Let OpenNebula read the prepared image
   ansible.builtin.file:
     path: "{{ vm_image_path }}"
+    owner: root
+    group: root
+    mode: "0644"
+
+- name: Read the checksum of the prepared image
+  ansible.builtin.stat:
+    path: "{{ vm_image_path }}"
+    checksum_algorithm: sha256
+  register: vm_image_stat
+
+# Terraform reads this file and replaces the OpenNebula image when it changes.
+- name: Save the checksum for Terraform
+  ansible.builtin.copy:
+    content: "{{ vm_image_stat.stat.checksum }}\n"
+    dest: "{{ vm_image_path }}.sha256"
     owner: root
     group: root
     mode: "0644"

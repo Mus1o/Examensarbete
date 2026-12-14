@@ -5,9 +5,6 @@
       - acl
       - ca-certificates
       - chrony
-      - curl
-      - gnupg
-      - jq
       - python3
     state: present
     update_cache: true

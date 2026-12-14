@@ -80,10 +80,27 @@ resource "opennebula_virtual_network" "research" {
 
 # ---------------------------------------------------------------- image
 
+locals {
+  # Ansible writes the checksum of the prepared image next to it (roles/vm_image).
+  # The file is missing only where Ansible has not run, such as in CI.
+  image_checksum_file = "${var.ubuntu_image_path}.sha256"
+  image_checksum      = fileexists(local.image_checksum_file) ? trimspace(file(local.image_checksum_file)) : "none"
+  image_version       = substr(local.image_checksum, 0, 8)
+}
+
+# Changes when Ansible prepares a new image, and makes Terraform replace the image.
+resource "terraform_data" "image_fingerprint" {
+  input = local.image_checksum
+}
+
 # The Ceph datastore converts the prepared qcow2 file to a raw RBD image.
+# On a new image Terraform first creates it and the templates that use it, then
+# deletes the old one. OpenNebula does not delete an image that running VMs use:
+# then the deploy stops with "Cannot delete image", new VMs already get the new
+# image, and the next deploy deletes the old one once those VMs are terminated.
 resource "opennebula_image" "ubuntu" {
-  name         = "Ubuntu 24.04 minimal"
-  description  = "Ubuntu 24.04 LTS minimal cloud image"
+  name         = "Ubuntu 24.04 minimal (${local.image_version})"
+  description  = "Ubuntu 24.04 LTS minimal cloud image, prepared for OpenNebula (sha256 ${local.image_version})"
   datastore_id = data.opennebula_datastore.images.id
   path         = var.ubuntu_image_path
   type         = "OS"
@@ -91,6 +108,11 @@ resource "opennebula_image" "ubuntu" {
   driver       = "raw"
   persistent   = false
   permissions  = "604"
+
+  lifecycle {
+    create_before_destroy = true
+    replace_triggered_by  = [terraform_data.image_fingerprint]
+  }
 }
 
 # ---------------------------------------------------------------- templates
