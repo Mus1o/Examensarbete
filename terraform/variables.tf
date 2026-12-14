@@ -75,10 +75,12 @@ variable "research_groups" {
 }
 
 variable "researchers" {
-  description = "Portal accounts: user name => research group (fictional people)."
+  description = "Portal accounts: user name => research group."
   type        = map(string)
   default = {
-    "lisa.berg"   = "biologi"
-    "amir.nasser" = "dataanalys"
+    "lisa.berg"      = "biologi"
+    "amir.nasser"    = "dataanalys"
+    "mustafa.ahmadi" = "dataanalys"
+    "filip.larsson"  = "biologi"
   }
 }
